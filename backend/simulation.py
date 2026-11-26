@@ -11,17 +11,17 @@ import re
 from collections import deque
 from itertools import count
 
-from .aircraft import ON_GROUND, Aircraft, State
-from .airport import Airport
+from .aircraft import AT_STAND, ON_GROUND, Aircraft, State
+from .airport import Airport, heading_deg
+from .ground import GroundControl
 from .tower import Tower
 
 log = logging.getLogger("atc.sim")
 
 CALLSIGN_RE = re.compile(r"^[A-Z0-9]{3,8}$")
 AIRLINES = ["ROT", "WZZ", "TVS", "DLH", "LOT", "AUA"]
-GATE_CLEAR_DISTANCE = 80.0   # m an aircraft must have moved off a gate before it is reusable
 LATERAL_TOLERANCE = 12.0     # m, how close to my path another aircraft must be to count as "ahead"
-EVENTS_IN_SNAPSHOT = 30
+EVENTS_IN_SNAPSHOT = 40
 
 
 class Simulation:
@@ -31,10 +31,11 @@ class Simulation:
         self.speed = max(1, int(speed))  # physics steps per wall-clock tick
         self.t = 0.0
         self.aircraft: dict[str, Aircraft] = {}
-        self.events: deque[dict] = deque(maxlen=200)
+        self.events: deque[dict] = deque(maxlen=300)
         self._event_ids = count(1)
         self._seq = count(1)
-        self.tower = Tower(airport, self.log)
+        self.ground = GroundControl()
+        self.tower = Tower(airport, self.ground, self.log)
         self._snapshot: dict | None = None
         self._cond = asyncio.Condition()
 
@@ -47,25 +48,18 @@ class Simulation:
 
     # --- commands -----------------------------------------------------------------
 
-    def gate_is_free(self, gate: str) -> bool:
-        for ac in self.aircraft.values():
-            if ac.gate != gate:
-                continue
-            if ac.state is State.PARKED:
-                return False
-            if ac.state is State.TAXIING and ac.s < GATE_CLEAR_DISTANCE:
-                return False
-        return True
+    def stand_is_free(self, stand: str) -> bool:
+        return self.ground.holder(stand) is None
 
-    def spawn(self, gate: str | None = None, callsign: str | None = None) -> Aircraft:
-        if gate is None:
-            gate = next((g for g in self.airport.gates if self.gate_is_free(g)), None)
-            if gate is None:
-                raise ValueError("all gates are occupied")
-        elif gate not in self.airport.gates:
-            raise ValueError(f"unknown gate {gate}")
-        elif not self.gate_is_free(gate):
-            raise ValueError(f"gate {gate} is occupied")
+    def spawn(self, stand: str | None = None, callsign: str | None = None) -> Aircraft:
+        if stand is None:
+            stand = next((s for s in self.airport.stands if self.stand_is_free(s)), None)
+            if stand is None:
+                raise ValueError("all stands are occupied")
+        elif stand not in self.airport.stands:
+            raise ValueError(f"unknown stand {stand}")
+        elif not self.stand_is_free(stand):
+            raise ValueError(f"stand {stand} is occupied")
 
         seq = next(self._seq)
         if callsign is None:
@@ -78,37 +72,56 @@ class Simulation:
         if callsign in self.aircraft:
             raise ValueError(f"callsign {callsign} already in use")
 
-        node = self.airport.nodes[gate]
-        ac = Aircraft(callsign, gate, node.x, node.y, seq)
-        # Point the parked aircraft toward its first taxi node.
-        route = self.airport.departure_routes[gate]
-        ac.heading = self.airport.path(route).pose_at(0)[2]
+        node, exit_node = self.airport.nodes[stand], self.airport.nodes[self.airport.exit_node(stand)]
+        kind = self.airport.stand_type(stand)
+        if kind == "gate":   # parked nose-in, facing the terminal
+            heading = heading_deg(node.x - exit_node.x, node.y - exit_node.y)
+        else:                # remote stand, parked facing the exit
+            heading = heading_deg(exit_node.x - node.x, exit_node.y - node.y)
+
+        ac = Aircraft(callsign, stand, kind, node.x, node.y, heading, seq)
+        self.ground.try_acquire(stand, callsign)
         self.aircraft[callsign] = ac
-        self.log(callsign, f"Spawned at {gate}", kind="info")
+        self.log(callsign, f"Parked at {stand}", kind="info")
+        return ac
+
+    def start(self, callsign: str) -> Aircraft:
+        ac = self.aircraft.get((callsign or "").upper())
+        if ac is None:
+            raise ValueError(f"no aircraft {callsign}")
+        ac.request_start(self)
         return ac
 
     def handle_command(self, msg: dict) -> dict:
         kind = msg.get("type")
         try:
             if kind == "spawn":
-                ac = self.spawn(gate=msg.get("gate"), callsign=msg.get("callsign"))
-                return {"type": "ack", "ok": True, "callsign": ac.callsign}
+                ac = self.spawn(stand=msg.get("stand"), callsign=msg.get("callsign"))
+                return {"type": "ack", "ok": True, "command": kind, "callsign": ac.callsign, "stand": ac.stand}
+            if kind == "start":
+                ac = self.start(msg.get("callsign"))
+                return {"type": "ack", "ok": True, "command": kind, "callsign": ac.callsign}
+            if kind == "start_all":
+                started = [a.callsign for a in list(self.aircraft.values()) if a.state is State.PARKED]
+                for cs in started:
+                    self.start(cs)
+                return {"type": "ack", "ok": True, "command": kind, "started": started}
             raise ValueError(f"unknown command {kind!r}")
         except ValueError as e:
             self.log("", f"Command rejected: {e}", kind="error")
-            return {"type": "ack", "ok": False, "error": str(e)}
+            return {"type": "ack", "ok": False, "command": kind, "error": str(e)}
 
     # --- physics -------------------------------------------------------------------
 
     def _leader_gaps(self) -> dict[str, float]:
         """For each taxiing aircraft: free distance to the aircraft ahead on its path."""
-        ground = [a for a in self.aircraft.values() if a.state in ON_GROUND and a.state is not State.PARKED]
+        moving = [a for a in self.aircraft.values() if a.state in ON_GROUND and a.state not in AT_STAND]
         leaders: dict[str, tuple[float, str]] = {}
-        for ac in ground:
+        for ac in moving:
             if ac.state is not State.TAXIING or ac.path is None:
                 continue
             best: tuple[float, str] | None = None
-            for other in ground:
+            for other in moving:
                 if other is ac:
                     continue
                 d = ac.path.distance_ahead(ac.s, other.x, other.y, LATERAL_TOLERANCE)
@@ -117,9 +130,8 @@ class Simulation:
             if best:
                 leaders[ac.callsign] = best
 
-        # Two aircraft that each see the other ahead (meeting at a junction) would
-        # wait forever. The earlier spawn keeps priority. Proper intersection
-        # reservation comes in stage 2.
+        # Safety net: two aircraft that each see the other ahead would wait forever.
+        # The earlier spawn keeps priority. (Node reservations normally prevent this.)
         for cs, (_, other) in list(leaders.items()):
             if cs in leaders and other in leaders and leaders[other][1] == cs:
                 first = min(cs, other, key=lambda c: self.aircraft[c].seq)
@@ -134,6 +146,7 @@ class Simulation:
             ac.step(dt, self, gaps.get(ac.callsign))
         self.tower.update(self.aircraft)
         for cs in [cs for cs, a in self.aircraft.items() if a.state is State.EXITED]:
+            self.ground.release_all(cs)
             del self.aircraft[cs]
 
     # --- output --------------------------------------------------------------------
@@ -144,6 +157,7 @@ class Simulation:
             "t": round(self.t, 1),
             "aircraft": [a.to_dict() for a in self.aircraft.values()],
             "runway": self.tower.to_dict(),
+            "reservations": self.ground.to_dict(),
             "events": list(self.events)[-EVENTS_IN_SNAPSHOT:],
         }
 

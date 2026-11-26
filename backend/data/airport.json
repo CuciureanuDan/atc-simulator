@@ -1,5 +1,5 @@
 {
-  "name": "Dan Airport",
+  "name": "Demo Airport",
   "comment": "Local metric frame: origin at RWY 09 threshold, x = east, y = north, units = meters.",
   "nodes": {
     "RWY09":  {"x": 0,    "y": 0,    "type": "runway"},
@@ -10,10 +10,20 @@
     "TW_1":   {"x": 300,  "y": -180, "type": "taxiway"},
     "TW_2":   {"x": 550,  "y": -180, "type": "taxiway"},
     "TW_3":   {"x": 800,  "y": -180, "type": "taxiway"},
+    "TW_4":   {"x": 1100, "y": -180, "type": "taxiway"},
     "TW_E":   {"x": 1600, "y": -180, "type": "taxiway"},
-    "G1":     {"x": 300,  "y": -320, "type": "gate"},
-    "G2":     {"x": 550,  "y": -320, "type": "gate"},
-    "G3":     {"x": 800,  "y": -320, "type": "gate"}
+    "G1":     {"x": 300,  "y": -300, "type": "gate"},
+    "G2":     {"x": 550,  "y": -300, "type": "gate"},
+    "G3":     {"x": 800,  "y": -300, "type": "gate"},
+    "PL_W":   {"x": 1100, "y": -300, "type": "taxiway"},
+    "PL_1":   {"x": 1200, "y": -300, "type": "taxiway"},
+    "PL_2":   {"x": 1300, "y": -300, "type": "taxiway"},
+    "PL_3":   {"x": 1400, "y": -300, "type": "taxiway"},
+    "PL_4":   {"x": 1500, "y": -300, "type": "taxiway"},
+    "P1":     {"x": 1200, "y": -400, "type": "parking"},
+    "P2":     {"x": 1300, "y": -400, "type": "parking"},
+    "P3":     {"x": 1400, "y": -400, "type": "parking"},
+    "P4":     {"x": 1500, "y": -400, "type": "parking"}
   },
   "edges": [
     {"from": "RWY09",  "to": "RWY_X1", "kind": "runway"},
@@ -23,11 +33,21 @@
     {"from": "TW_W",   "to": "TW_1",   "kind": "taxiway"},
     {"from": "TW_1",   "to": "TW_2",   "kind": "taxiway"},
     {"from": "TW_2",   "to": "TW_3",   "kind": "taxiway"},
-    {"from": "TW_3",   "to": "TW_E",   "kind": "taxiway"},
+    {"from": "TW_3",   "to": "TW_4",   "kind": "taxiway"},
+    {"from": "TW_4",   "to": "TW_E",   "kind": "taxiway"},
     {"from": "TW_E",   "to": "RWY_X1", "kind": "taxiway"},
     {"from": "G1",     "to": "TW_1",   "kind": "apron"},
     {"from": "G2",     "to": "TW_2",   "kind": "apron"},
-    {"from": "G3",     "to": "TW_3",   "kind": "apron"}
+    {"from": "G3",     "to": "TW_3",   "kind": "apron"},
+    {"from": "TW_4",   "to": "PL_W",   "kind": "apron"},
+    {"from": "PL_W",   "to": "PL_1",   "kind": "apron"},
+    {"from": "PL_1",   "to": "PL_2",   "kind": "apron"},
+    {"from": "PL_2",   "to": "PL_3",   "kind": "apron"},
+    {"from": "PL_3",   "to": "PL_4",   "kind": "apron"},
+    {"from": "P1",     "to": "PL_1",   "kind": "apron"},
+    {"from": "P2",     "to": "PL_2",   "kind": "apron"},
+    {"from": "P3",     "to": "PL_3",   "kind": "apron"},
+    {"from": "P4",     "to": "PL_4",   "kind": "apron"}
   ],
   "runway": {
     "id": "09/27",
@@ -38,10 +58,8 @@
     "lineup_route": ["HP_A", "RWY09"],
     "takeoff_route": ["RWY09", "RWY_X1", "RWY27"]
   },
-  "departure_routes": {
-    "G1": ["G1", "TW_1", "TW_W", "HP_A"],
-    "G2": ["G2", "TW_2", "TW_1", "TW_W", "HP_A"],
-    "G3": ["G3", "TW_3", "TW_2", "TW_1", "TW_W", "HP_A"]
-  },
+  "buildings": [
+    {"name": "Terminal", "x1": 220, "y1": -335, "x2": 880, "y2": -395}
+  ],
   "exit_radius_m": 6000
 }

@@ -4,11 +4,15 @@
 
 WebSocket /ws
   server -> client: {"type": "airport", ...} once, then {"type": "snapshot", ...} every tick
-  client -> server: {"type": "spawn", "gate"?: "G2", "callsign"?: "ROT123"}
-                    answered with {"type": "ack", "ok": bool, ...}
+  client -> server: {"type": "spawn", "stand"?: "G2" | "P1", "callsign"?: "ROT123"}
+                    {"type": "start", "callsign": "ROT123"}
+                    {"type": "start_all"}
+                    each answered with {"type": "ack", "ok": bool, ...}
 REST (handy for curl / scripting)
   GET  /api/state
-  POST /api/spawn   body optional: {"gate": "G2", "callsign": "ROT123"}
+  POST /api/spawn              body optional: {"stand": "P1", "callsign": "ROT123"}
+  POST /api/start/{callsign}
+  POST /api/start_all
 """
 from __future__ import annotations
 
@@ -89,10 +93,23 @@ def api_state() -> dict:
     return sim.snapshot()
 
 
+def _reply(result: dict) -> JSONResponse:
+    return JSONResponse(result, status_code=200 if result["ok"] else 409)
+
+
 @app.post("/api/spawn")
 def api_spawn(body: dict | None = Body(default=None)) -> JSONResponse:
-    result = sim.handle_command({"type": "spawn", **(body or {})})
-    return JSONResponse(result, status_code=200 if result["ok"] else 409)
+    return _reply(sim.handle_command({"type": "spawn", **(body or {})}))
+
+
+@app.post("/api/start/{callsign}")
+def api_start(callsign: str) -> JSONResponse:
+    return _reply(sim.handle_command({"type": "start", "callsign": callsign}))
+
+
+@app.post("/api/start_all")
+def api_start_all() -> JSONResponse:
+    return _reply(sim.handle_command({"type": "start_all"}))
 
 
 # Mounted last so /ws and /api/* match first.
