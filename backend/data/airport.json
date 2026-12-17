@@ -1,6 +1,6 @@
 {
   "name": "Demo Airport",
-  "comment": "Local metric frame: origin at RWY 09 threshold, x = east, y = north, units = meters.",
+  "comment": "Local metric frame: origin at RWY 09 threshold, x = east, y = north, units = meters. Edges with oneway=true may only be used from -> to in normal traffic.",
   "nodes": {
     "RWY09":  {"x": 0,    "y": 0,    "type": "runway"},
     "RWY_X1": {"x": 1600, "y": 0,    "type": "runway"},
@@ -28,17 +28,20 @@
   "edges": [
     {"from": "RWY09",  "to": "RWY_X1", "kind": "runway"},
     {"from": "RWY_X1", "to": "RWY27",  "kind": "runway"},
-    {"from": "TW_W",   "to": "HP_A",   "kind": "taxiway"},
-    {"from": "HP_A",   "to": "RWY09",  "kind": "taxiway"},
-    {"from": "TW_W",   "to": "TW_1",   "kind": "taxiway"},
-    {"from": "TW_1",   "to": "TW_2",   "kind": "taxiway"},
-    {"from": "TW_2",   "to": "TW_3",   "kind": "taxiway"},
-    {"from": "TW_3",   "to": "TW_4",   "kind": "taxiway"},
-    {"from": "TW_4",   "to": "TW_E",   "kind": "taxiway"},
-    {"from": "TW_E",   "to": "RWY_X1", "kind": "taxiway"},
+
+    {"from": "RWY_X1", "to": "TW_E",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_E",   "to": "TW_4",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_4",   "to": "TW_3",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_3",   "to": "TW_2",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_2",   "to": "TW_1",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_1",   "to": "TW_W",   "kind": "taxiway", "oneway": true},
+    {"from": "TW_W",   "to": "HP_A",   "kind": "taxiway", "oneway": true},
+    {"from": "HP_A",   "to": "RWY09",  "kind": "taxiway", "oneway": true},
+
     {"from": "G1",     "to": "TW_1",   "kind": "apron"},
     {"from": "G2",     "to": "TW_2",   "kind": "apron"},
     {"from": "G3",     "to": "TW_3",   "kind": "apron"},
+
     {"from": "TW_4",   "to": "PL_W",   "kind": "apron"},
     {"from": "PL_W",   "to": "PL_1",   "kind": "apron"},
     {"from": "PL_1",   "to": "PL_2",   "kind": "apron"},
@@ -56,7 +59,19 @@
     "end": "RWY27",
     "holding_point": "HP_A",
     "lineup_route": ["HP_A", "RWY09"],
-    "takeoff_route": ["RWY09", "RWY_X1", "RWY27"]
+    "takeoff_route": ["RWY09", "RWY_X1", "RWY27"],
+    "landing_route": ["RWY09", "RWY_X1", "TW_E"],
+    "touchdown_m": 250,
+    "glide_slope_deg": 3.0
+  },
+  "arrivals": {
+    "entry_distance_m": 12000,
+    "spacing_m": 6000,
+    "landing_clearance_m": 5000,
+    "decision_m": 1500,
+    "departure_gap_s": 120,
+    "holding_capacity": 3,
+    "holding_fix": {"x": -15000, "y": 4000}
   },
   "buildings": [
     {"name": "Terminal", "x1": 220, "y1": -335, "x2": 880, "y2": -395}

@@ -34,12 +34,20 @@
       </section>
 
       <section class="block">
+        <div class="block-head">
+          <h2>Arrivals <span class="count" id="holding-count"></span></h2>
+          <button id="arrival-btn" class="secondary" type="button">Add arrival</button>
+        </div>
+        <ol class="inbound" id="inbound"></ol>
+      </section>
+
+      <section class="block">
         <h2>Waiting at the holding point</h2>
         <ol class="queue" id="queue"></ol>
       </section>
 
       <section class="block">
-        <h2>New aircraft</h2>
+        <h2>Aircraft on a stand</h2>
         <div class="spawn">
           <label class="field">
             <span>Stand</span>
@@ -56,11 +64,11 @@
 
       <section class="block">
         <div class="block-head">
-          <h2>Traffic</h2>
-          <button id="start-all-btn" class="secondary" type="button">Start all parked</button>
+          <h2>Ground and departures</h2>
+          <button id="start-all-btn" class="secondary" type="button">Depart all parked</button>
         </div>
         <table class="traffic">
-          <thead><tr><th>Callsign</th><th>Phase</th><th class="num">GS kt</th><th class="num">Alt ft</th><th></th></tr></thead>
+          <thead><tr><th>Callsign</th><th>Phase</th><th class="num">GS</th><th class="num">Alt</th><th></th></tr></thead>
           <tbody id="traffic"></tbody>
         </table>
       </section>

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.aircraft import AT_STAND, ON_GROUND
+from backend.aircraft import AT_STAND, ON_GROUND, State
 from backend.airport import Airport
 from backend.simulation import Simulation
 
@@ -45,3 +45,11 @@ def check_invariants(sim: Simulation) -> None:
 
     for node, cs in sim.ground.owner.items():
         assert cs in sim.aircraft, f"t={sim.t:.1f}: {node} held by departed {cs}"
+
+    for a in sim.aircraft.values():
+        if a.state is State.LANDING_ROLL and not a.runway_vacated:
+            assert sim.tower.runway_owner == a.callsign, f"t={sim.t:.1f}: {a.callsign} landed without the runway"
+
+    finals = sorted(a.dist for a in sim.aircraft.values() if a.state is State.APPROACH)
+    for d1, d2 in zip(finals, finals[1:]):
+        assert d2 - d1 >= 5000, f"t={sim.t:.1f}: aircraft on final only {d2 - d1:.0f} m apart"

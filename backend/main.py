@@ -4,14 +4,18 @@
 
 WebSocket /ws
   server -> client: {"type": "airport", ...} once, then {"type": "snapshot", ...} every tick
-  client -> server: {"type": "spawn", "stand"?: "G2" | "P1", "callsign"?: "ROT123"}
-                    {"type": "start", "callsign": "ROT123"}
+  client -> server: {"type": "spawn", "stand"?: "G2" | "P1", "callsign"?: "ROT123"}   aircraft on a stand
+                    {"type": "arrival", "callsign"?: "ROT123"}                     inbound aircraft
+                    {"type": "start", "callsign": "ROT123"}                        depart
+                    {"type": "tow", "callsign": "ROT123", "to"?: "gate" | "parking"}
                     {"type": "start_all"}
                     each answered with {"type": "ack", "ok": bool, ...}
 REST (handy for curl / scripting)
   GET  /api/state
   POST /api/spawn              body optional: {"stand": "P1", "callsign": "ROT123"}
+  POST /api/arrival            body optional: {"callsign": "ROT123"}
   POST /api/start/{callsign}
+  POST /api/tow/{callsign}     ?to=gate|parking (default: the other stand type)
   POST /api/start_all
 """
 from __future__ import annotations
@@ -100,6 +104,16 @@ def _reply(result: dict) -> JSONResponse:
 @app.post("/api/spawn")
 def api_spawn(body: dict | None = Body(default=None)) -> JSONResponse:
     return _reply(sim.handle_command({"type": "spawn", **(body or {})}))
+
+
+@app.post("/api/arrival")
+def api_arrival(body: dict | None = Body(default=None)) -> JSONResponse:
+    return _reply(sim.handle_command({"type": "arrival", **(body or {})}))
+
+
+@app.post("/api/tow/{callsign}")
+def api_tow(callsign: str, to: str | None = None) -> JSONResponse:
+    return _reply(sim.handle_command({"type": "tow", "callsign": callsign, "to": to}))
 
 
 @app.post("/api/start/{callsign}")

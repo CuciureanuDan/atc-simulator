@@ -7,18 +7,26 @@ const PHASES = {
   PARKED:        { color: "--st-parked", label: "parked" },
   START_PENDING: { color: "--st-hold",   label: "waiting start" },
   PUSHBACK:      { color: "--st-push",   label: "pushback" },
+  TOWING:        { color: "--st-push",   label: "tow" },
   TAXIING:       { color: "--st-taxi",   label: "taxi" },
   HOLDING_SHORT: { color: "--st-hold",   label: "holding" },
   LINE_UP:       { color: "--st-runway", label: "line-up" },
   TAKEOFF_ROLL:  { color: "--st-runway", label: "takeoff" },
   AIRBORNE:      { color: "--st-air",    label: "climb" },
+  HOLDING:       { color: "--st-arr",    label: "holding stack" },
+  APPROACH:      { color: "--st-arr",    label: "final" },
+  GO_AROUND:     { color: "--stop-bar",  label: "go-around" },
+  LANDING_ROLL:  { color: "--st-runway", label: "landing" },
+  TAXI_IN:       { color: "--st-arr",    label: "taxi in" },
 };
+const INBOUND = ["HOLDING", "APPROACH", "GO_AROUND"];
 const LEGEND = [
-  ["--st-parked", "Parked"], ["--st-push", "Pushback"], ["--st-taxi", "Taxi"],
+  ["--st-parked", "Parked"], ["--st-push", "Tug"], ["--st-taxi", "Departure"], ["--st-arr", "Arrival"],
   ["--st-hold", "Waiting"], ["--st-runway", "On runway"], ["--st-air", "Airborne"],
 ];
 const STAND_TYPES = ["gate", "parking"];
-const CLIMB_OUT_MARGIN_M = 300;   // extra world space east of the runway end, to watch the climb-out
+const CLIMB_OUT_MARGIN_M = 300;   // world space east of the runway end
+const APPROACH_MARGIN_M = 600;    // world space west of the threshold
 const TAXIWAY_WIDTH_M = 23;
 const STAND_PAD_M = 60;
 
@@ -28,15 +36,21 @@ const ctx = canvas.getContext("2d");
 const root = getComputedStyle(document.documentElement);
 const C = {};
 for (const n of ["--field", "--pavement", "--asphalt", "--marking", "--taxi-line", "--stop-bar", "--muted", "--text",
-                 "--st-parked", "--st-push", "--st-taxi", "--st-hold", "--st-runway", "--st-air"]) {
+                 "--st-parked", "--st-push", "--st-taxi", "--st-hold", "--st-runway", "--st-air", "--st-arr"]) {
   C[n] = root.getPropertyValue(n).trim();
 }
 const FONT_DATA = root.getPropertyValue("--font-data").trim();
+
 // A taxiing aircraft stopped by ground control is shown as waiting for that node.
-const phaseOf = (a) => (a.state === "TAXIING" && a.waiting_for)
-  ? { color: "--st-hold", label: `hold ${a.waiting_for}` }
-  : PHASES[a.state] || PHASES.PARKED;
+function phaseOf(a) {
+  if (["TAXIING", "TAXI_IN", "TOWING"].includes(a.state) && a.waiting_for) {
+    return { color: "--st-hold", label: `hold ${a.waiting_for}` };
+  }
+  if (a.state === "START_PENDING" && a.intent === "tow") return { color: "--st-hold", label: "waiting tow" };
+  return PHASES[a.state] || PHASES.PARKED;
+}
 const colorOf = (a) => C[phaseOf(a).color];
+const km = (m) => `${(m / 1000).toFixed(1)} km`;
 
 let airport = null;
 let snap = null;
@@ -58,10 +72,10 @@ function computeView() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const xs = Object.values(airport.nodes).map((n) => n.x);
   const ys = Object.values(airport.nodes).map((n) => n.y);
-  for (const b of airport.buildings || []) { ys.push(b.y1, b.y2); }
-  const minX = Math.min(...xs), maxX = Math.max(...xs) + CLIMB_OUT_MARGIN_M;
+  for (const b of airport.buildings || []) ys.push(b.y1, b.y2);
+  const minX = Math.min(...xs) - APPROACH_MARGIN_M, maxX = Math.max(...xs) + CLIMB_OUT_MARGIN_M;
   const minY = Math.min(...ys) - STAND_PAD_M, maxY = Math.max(...ys) + 120;
-  const pad = { l: 60, r: 40, t: 70, b: 70 };
+  const pad = { l: 40, r: 40, t: 70, b: 70 };
   const scale = Math.min((w - pad.l - pad.r) / (maxX - minX), (h - pad.t - pad.b) / (maxY - minY));
   const usedW = (maxX - minX) * scale, usedH = (maxY - minY) * scale;
   view = {
@@ -73,7 +87,7 @@ function computeView() {
 
 function zoomAt(sx, sy, factor) {
   const [wx, wy] = toWorld(sx, sy);
-  view.scale = Math.min(40, Math.max(0.05, view.scale * factor));
+  view.scale = Math.min(40, Math.max(0.02, view.scale * factor));
   view.ox = sx - (wx - view.minX) * view.scale;
   view.oy = sy - (view.maxY - wy) * view.scale;
   requestDraw();
@@ -105,7 +119,7 @@ function resize() {
   requestDraw();
 }
 
-// --- drawing ----------------------------------------------------------------
+// --- drawing helpers ------------------------------------------------------------
 
 function requestDraw() {
   if (drawPending) return;
@@ -113,27 +127,53 @@ function requestDraw() {
   requestAnimationFrame(() => { drawPending = false; draw(); });
 }
 
-function strokeEdges(kinds, width, style) {
+function line(points, { color, width = 1, dash = [], alpha = 1, cap = "round" }) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
   ctx.lineWidth = width;
-  ctx.strokeStyle = style;
-  ctx.lineCap = "round";
+  ctx.lineCap = cap;
   ctx.lineJoin = "round";
-  for (const e of airport.edges) {
-    if (!kinds.includes(e.kind)) continue;
-    const a = airport.nodes[e.from], b = airport.nodes[e.to];
-    ctx.beginPath();
-    ctx.moveTo(...toScreen(a.x, a.y));
-    ctx.lineTo(...toScreen(b.x, b.y));
-    ctx.stroke();
-  }
+  ctx.setLineDash(dash);
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+  ctx.restore();
 }
 
-function label(text, x, y, { font = `600 14px ${FONT_DATA}`, fill = C["--muted"], align = "center" } = {}) {
+function label(text, x, y, { font = `600 14px ${FONT_DATA}`, fill = C["--muted"], align = "center", halo = false } = {}) {
   ctx.font = font;
   ctx.textAlign = align;
   ctx.textBaseline = "middle";
+  if (halo) {
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = C["--field"];
+    ctx.strokeText(text, x, y);
+  }
   ctx.fillStyle = fill;
   ctx.fillText(text, x, y);
+}
+
+function edgePoints(e) {
+  const a = airport.nodes[e.from], b = airport.nodes[e.to];
+  return [toScreen(a.x, a.y), toScreen(b.x, b.y)];
+}
+
+// --- static layout --------------------------------------------------------------
+
+function drawApproachPath() {
+  const rw = airport.runway;
+  const thr = airport.nodes[rw.threshold], end = airport.nodes[rw.end];
+  const len = Math.hypot(end.x - thr.x, end.y - thr.y);
+  const ux = (end.x - thr.x) / len, uy = (end.y - thr.y) / len;
+  const at = (d) => toScreen(thr.x - ux * d, thr.y - uy * d);
+  line([at(0), at(airport.arrivals.entry_distance_m)], { color: C["--st-arr"], dash: [6, 8], alpha: 0.35 });
+  for (const [d, text] of [[1500, "decision"], [5000, "landing clearance"]]) {
+    const [x, y] = at(d);
+    line([[x, y - 6], [x, y + 6]], { color: C["--st-arr"], width: 1.5, alpha: 0.6 });
+    label(text, x, y - 14, { font: `500 11px ${FONT_DATA}`, fill: C["--st-arr"] });
+  }
 }
 
 function drawRunway() {
@@ -161,21 +201,20 @@ function drawRunway() {
   ctx.moveTo(40, 0);
   ctx.lineTo(len - 40, 0);
   ctx.stroke();
-  ctx.setLineDash([]);
   ctx.restore();
 
   const [d1, d2] = rw.id.split("/");
   const font = `700 ${Math.max(14, Math.min(22, width * 0.6))}px ${FONT_DATA}`;
-  label(d1, ax - width * 0.9 - 6, ay, { font, fill: C["--marking"] });
+  label(d1, ax - width * 0.9 - 6, ay - width, { font, fill: C["--marking"] });
   label(d2, bx + width * 0.9 + 6, by, { font, fill: C["--marking"] });
 }
 
 function drawStopBar() {
   const hpId = airport.runway.holding_point;
   const hp = airport.nodes[hpId];
-  const into = airport.edges.find((e) => e.kind === "taxiway" && (e.to === hpId || e.from === hpId));
+  const into = airport.edges.find((e) => e.kind === "taxiway" && e.to === hpId);
   if (!into) return;
-  const other = airport.nodes[into.from === hpId ? into.to : into.from];
+  const other = airport.nodes[into.from];
   const [hx, hy] = toScreen(hp.x, hp.y), [ox, oy] = toScreen(other.x, other.y);
   const len = Math.hypot(hx - ox, hy - oy) || 1;
   const px = -(hy - oy) / len, py = (hx - ox) / len;
@@ -191,7 +230,31 @@ function drawStopBar() {
   label(hpId, hx - half - 16, hy, { font: `600 12px ${FONT_DATA}` });
 }
 
+function drawOneWayArrows() {
+  ctx.fillStyle = C["--taxi-line"];
+  for (const e of airport.edges) {
+    if (!e.oneway || e.kind !== "taxiway") continue;
+    const [[ax, ay], [bx, by]] = edgePoints(e);
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 60) continue;
+    const ang = Math.atan2(by - ay, bx - ax);
+    for (const t of len > 220 ? [0.33, 0.66] : [0.5]) {
+      ctx.save();
+      ctx.translate(ax + (bx - ax) * t, ay + (by - ay) * t);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(5, 0);
+      ctx.lineTo(-3, -4);
+      ctx.lineTo(-3, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
 function drawLayout() {
+  drawApproachPath();
   for (const b of airport.buildings || []) {
     const [x1, y1] = toScreen(b.x1, b.y1), [x2, y2] = toScreen(b.x2, b.y2);
     ctx.fillStyle = "#26343e";
@@ -200,7 +263,9 @@ function drawLayout() {
   }
 
   const pave = Math.max(5, TAXIWAY_WIDTH_M * view.scale);
-  strokeEdges(["taxiway", "apron"], pave, C["--pavement"]);
+  for (const e of airport.edges) {
+    if (e.kind !== "runway") line(edgePoints(e), { color: C["--pavement"], width: pave });
+  }
 
   const pad = Math.max(16, STAND_PAD_M * view.scale);
   for (const [id, n] of Object.entries(airport.nodes)) {
@@ -208,17 +273,21 @@ function drawLayout() {
     const [x, y] = toScreen(n.x, n.y);
     ctx.fillStyle = C["--pavement"];
     ctx.fillRect(x - pad / 2, y - pad / 2, pad, pad);
-    if (n.type === "parking") {                         // remote stands: painted box outline
+    if (n.type === "parking") {
       ctx.strokeStyle = C["--taxi-line"];
       ctx.lineWidth = 1;
       ctx.strokeRect(x - pad / 2 + 2, y - pad / 2 + 2, pad - 4, pad - 4);
+      label(id, x, y + pad / 2 + 12);
+    } else {
+      label(id, x + pad / 2 + 12, y);
     }
-    const below = n.type === "gate" ? -pad / 2 - 10 : pad / 2 + 12;   // gate labels sit away from the terminal
-    label(id, x + (n.type === "gate" ? pad / 2 + 12 : 0), y + (n.type === "gate" ? 0 : below), { font: `600 14px ${FONT_DATA}` });
   }
 
   drawRunway();
-  strokeEdges(["taxiway", "apron"], 1.3, C["--taxi-line"]);
+  for (const e of airport.edges) {
+    if (e.kind !== "runway") line(edgePoints(e), { color: C["--taxi-line"], width: 1.3 });
+  }
+  drawOneWayArrows();
   drawStopBar();
 
   for (const [id, n] of Object.entries(airport.nodes)) {
@@ -228,25 +297,37 @@ function drawLayout() {
   }
 }
 
+// --- dynamic layers ---------------------------------------------------------------
+
 function drawReservations() {
   const byCs = Object.fromEntries(snap.aircraft.map((a) => [a.callsign, a]));
+  const pad = Math.max(16, STAND_PAD_M * view.scale);
   for (const [node, cs] of Object.entries(snap.reservations || {})) {
     const n = airport.nodes[node];
-    if (!n || STAND_TYPES.includes(n.type)) continue;     // stands are obviously held by whoever is parked there
+    const owner = byCs[cs];
+    if (!n || !owner) continue;
     const [x, y] = toScreen(n.x, n.y);
-    ctx.strokeStyle = byCs[cs] ? colorOf(byCs[cs]) : C["--text"];
+    if (STAND_TYPES.includes(n.type)) {
+      if (owner.stand === node) continue;                 // simply parked there
+      if (owner.dest_stand === node) {                    // assigned to an arrival or a tow
+        line([[x - pad / 2, y - pad / 2], [x + pad / 2, y - pad / 2], [x + pad / 2, y + pad / 2],
+              [x - pad / 2, y + pad / 2], [x - pad / 2, y - pad / 2]], { color: colorOf(owner), width: 1.5, dash: [4, 3] });
+        label(cs, x, y, { font: `600 12px ${FONT_DATA}`, fill: colorOf(owner), halo: true });
+      }
+      continue;
+    }
+    ctx.strokeStyle = colorOf(owner);
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(x, y, 8, 0, Math.PI * 2);
     ctx.stroke();
   }
-  // nodes someone is waiting for: red dashed ring
   ctx.setLineDash([3, 3]);
   ctx.strokeStyle = C["--stop-bar"];
   ctx.lineWidth = 1.5;
   for (const a of snap.aircraft) {
-    if (!a.waiting_for || !airport.nodes[a.waiting_for]) continue;
-    const n = airport.nodes[a.waiting_for];
+    const n = a.waiting_for && airport.nodes[a.waiting_for];
+    if (!n) continue;
     const [x, y] = toScreen(n.x, n.y);
     ctx.beginPath();
     ctx.arc(x, y, 13, 0, Math.PI * 2);
@@ -256,7 +337,7 @@ function drawReservations() {
 }
 
 function drawRemainingRoute(a) {
-  if (!["PUSHBACK", "TAXIING"].includes(a.state) || a.route.length < 2) return;
+  if (!["PUSHBACK", "TAXIING", "TAXI_IN", "TOWING"].includes(a.state) || a.route.length < 2) return;
   let acc = 0;
   const pts = [toScreen(a.x, a.y)];
   for (let i = 1; i < a.route.length; i++) {
@@ -264,17 +345,7 @@ function drawRemainingRoute(a) {
     acc += Math.hypot(q.x - p.x, q.y - p.y);
     if (acc > a.s + 0.5) pts.push(toScreen(q.x, q.y));
   }
-  if (pts.length < 2) return;
-  ctx.strokeStyle = colorOf(a);
-  ctx.globalAlpha = 0.45;
-  ctx.lineWidth = 2;
-  ctx.setLineDash([2, 5]);
-  ctx.beginPath();
-  ctx.moveTo(...pts[0]);
-  for (const p of pts.slice(1)) ctx.lineTo(...p);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.globalAlpha = 1;
+  if (pts.length > 1) line(pts, { color: colorOf(a), width: 2, dash: [2, 5], alpha: 0.45 });
 }
 
 function drawAircraft(a) {
@@ -299,29 +370,42 @@ function drawAircraft(a) {
   ctx.restore();
 
   const lx = x + 14, ly = y - 18;
-  ctx.strokeStyle = fill;
-  ctx.globalAlpha = 0.6;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x + 6, y - 6);
-  ctx.lineTo(lx - 2, ly + 8);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
+  line([[x + 6, y - 6], [lx - 2, ly + 8]], { color: fill, alpha: 0.6 });
+  label(a.callsign, lx, ly, { font: `700 15px ${FONT_DATA}`, fill, align: "left", halo: true });
+  label(dataLine(a), lx, ly + 14, { font: `500 13px ${FONT_DATA}`, fill, align: "left", halo: true });
+}
 
+function dataLine(a) {
   const phase = phaseOf(a).label;
-  const line2 = a.alt_ft > 0 ? `${phase} ${a.gs_kt} kt ${a.alt_ft} ft`
-    : a.gs_kt > 0 ? `${phase} ${a.gs_kt} kt` : phase;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.lineJoin = "round";
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = C["--field"];
-  for (const [text, font, dy] of [[a.callsign, `700 15px ${FONT_DATA}`, 0], [line2, `500 13px ${FONT_DATA}`, 14]]) {
-    ctx.font = font;
-    ctx.strokeText(text, lx, ly + dy);
-    ctx.fillStyle = fill;
-    ctx.fillText(text, lx, ly + dy);
-  }
+  if (a.state === "APPROACH") return `${phase} ${km(a.dist_m)} ${a.alt_ft} ft`;
+  if (a.alt_ft > 0) return `${phase} ${a.gs_kt} kt ${a.alt_ft} ft`;
+  return a.gs_kt > 0 ? `${phase} ${a.gs_kt} kt` : phase;
+}
+
+// Aircraft outside the visible area get a marker on the border, pointing at them.
+function drawOffscreen(a) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, m = 18;
+  const [x, y] = toScreen(a.x, a.y);
+  if (x >= 0 && x <= w && y >= 0 && y <= h) return false;
+  const cx = Math.min(w - m, Math.max(m, x)), cy = Math.min(h - m, Math.max(m + 30, y));
+  const ang = Math.atan2(y - cy, x - cx);
+  const fill = colorOf(a);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(ang);
+  ctx.beginPath();
+  ctx.moveTo(9, 0);
+  ctx.lineTo(-5, -6);
+  ctx.lineTo(-5, 6);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+  const dist = a.state === "APPROACH" ? ` ${km(a.dist_m)}`
+    : ["AIRBORNE", "GO_AROUND"].includes(a.state) ? ` ${km(Math.hypot(a.x, a.y))}` : "";
+  const left = cx < w / 2;
+  label(`${a.callsign}${dist}`, cx + (left ? 14 : -14), cy, { font: `600 13px ${FONT_DATA}`, fill, align: left ? "left" : "right", halo: true });
+  return true;
 }
 
 function draw() {
@@ -332,9 +416,12 @@ function draw() {
   drawLayout();
   if (!snap) return;
   drawReservations();
-  for (const a of snap.aircraft) drawRemainingRoute(a);
-  const order = [...snap.aircraft].sort((p, q) => (p.state === "AIRBORNE") - (q.state === "AIRBORNE"));
-  for (const a of order) drawAircraft(a);
+  const visible = snap.aircraft.filter((a) => a.state !== "HOLDING");
+  for (const a of visible) drawRemainingRoute(a);
+  const airborne = (a) => ["AIRBORNE", "APPROACH", "GO_AROUND"].includes(a.state);
+  for (const a of [...visible].sort((p, q) => airborne(p) - airborne(q))) {
+    if (!drawOffscreen(a)) drawAircraft(a);
+  }
 }
 
 // --- panel ------------------------------------------------------------------
@@ -345,6 +432,7 @@ function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "dataset") Object.assign(node.dataset, v);
+    else if (k === "style") node.style.cssText = v;
     else node[k] = v;
   }
   node.append(...children);
@@ -356,59 +444,88 @@ function send(cmd) {
 }
 
 let lastQueueKey = null, lastEventId = 0;
-const rows = new Map();   // callsign -> { tr, phase, gs, alt, act }
+const rows = new Map();   // callsign -> { tr, phase, gs, alt, act, actKey }
+
+function actionButtons(a) {
+  const tug = a.stand_type === "gate" ? "parking" : "gate";
+  return [
+    el("button", { className: "start", type: "button", textContent: "Depart",
+                   title: a.stand_type === "gate" ? "Request pushback and departure" : "Request taxi-out and departure",
+                   dataset: { action: "start", callsign: a.callsign } }),
+    el("button", { className: "tow", type: "button", textContent: "Tow",
+                   title: `Tow to the nearest free ${tug} stand`,
+                   dataset: { action: "tow", callsign: a.callsign } }),
+  ];
+}
 
 function renderTraffic() {
   const tbody = $("traffic");
+  const list = snap.aircraft.filter((a) => !INBOUND.includes(a.state));
   const present = new Set();
-  for (const a of snap.aircraft) {
+  for (const a of list) {
     present.add(a.callsign);
     let r = rows.get(a.callsign);
     if (!r) {
-      r = {
-        phase: el("td"), gs: el("td", { className: "num" }), alt: el("td", { className: "num" }),
-        act: el("td", { className: "act" }),
-      };
+      r = { phase: el("td"), gs: el("td", { className: "num" }), alt: el("td", { className: "num" }),
+            act: el("td", { className: "act" }), actKey: "" };
       r.tr = el("tr", {}, el("td", { className: "cs", textContent: a.callsign }), r.phase, r.gs, r.alt, r.act);
       rows.set(a.callsign, r);
       tbody.append(r.tr);
     }
     const atStand = a.state === "PARKED" || a.state === "START_PENDING";
-    r.phase.textContent = atStand ? `${phaseOf(a).label}, ${a.stand}` : phaseOf(a).label;
+    let phase = phaseOf(a).label;
+    if (atStand) phase += `, ${a.stand}`;
+    if (a.dest_stand) phase += ` to ${a.dest_stand}`;
+    r.phase.textContent = phase;
     r.gs.textContent = a.gs_kt;
     r.alt.textContent = a.alt_ft;
     r.tr.style.color = colorOf(a);
 
-    const wantButton = a.state === "PARKED";
-    const hasButton = !!r.act.firstChild;
-    if (wantButton && !hasButton) {
-      r.act.append(el("button", {
-        className: "start", type: "button", textContent: "Start",
-        title: a.stand_type === "gate" ? "Approve pushback request" : "Approve taxi-out request",
-        dataset: { callsign: a.callsign },
-      }));
-    } else if (!wantButton && hasButton) {
-      r.act.replaceChildren();
+    const key = a.state === "PARKED" ? `parked-${a.stand_type}` : "";
+    if (key !== r.actKey) {                              // rebuild buttons only when they change
+      r.actKey = key;
+      r.act.replaceChildren(...(key ? actionButtons(a) : []));
     }
   }
   for (const [cs, r] of rows) {
     if (!present.has(cs)) { r.tr.remove(); rows.delete(cs); }
   }
-  let empty = tbody.querySelector("tr.empty");
-  if (!snap.aircraft.length && !empty) {
-    tbody.append(el("tr", { className: "empty" }, el("td", { colSpan: 5, textContent: "No traffic. Add an aircraft to a stand." })));
-  } else if (snap.aircraft.length && empty) {
+  const empty = tbody.querySelector("tr.empty");
+  if (!list.length && !empty) {
+    tbody.append(el("tr", { className: "empty" }, el("td", { colSpan: 5, textContent: "Nothing on the ground. Add an aircraft or an arrival." })));
+  } else if (list.length && empty) {
     empty.remove();
   }
   $("start-all-btn").disabled = !snap.aircraft.some((a) => a.state === "PARKED");
 }
 
+function renderInbound() {
+  const rw = snap.runway;
+  const inbound = snap.aircraft.filter((a) => INBOUND.includes(a.state));
+  const holdingNow = inbound.filter((a) => a.state === "HOLDING").length;
+  const cnt = $("holding-count");
+  cnt.textContent = `holding ${holdingNow}/${rw.holding_capacity}`;
+  cnt.classList.toggle("full", holdingNow >= rw.holding_capacity);
+
+  // final approach closest first, then the holding stack in tower order
+  const order = (a) => a.state === "HOLDING" ? 1e9 + rw.holding.indexOf(a.callsign) : (a.dist_m ?? 5e8);
+  const items = inbound.sort((p, q) => order(p) - order(q)).map((a) => {
+    let text;
+    if (a.state === "HOLDING") text = a.dest_stand ? `holding, stand ${a.dest_stand}` : "holding, no stand free";
+    else if (a.state === "GO_AROUND") text = `go-around, keeps ${a.dest_stand}`;
+    else text = `final ${km(a.dist_m)}, ${a.clearance === "CLEARED_TO_LAND" ? "cleared to land" : `ETA ${a.eta_s}s`}, to ${a.dest_stand}`;
+    return el("li", { style: `color:${colorOf(a)}` }, el("span", { className: "cs", textContent: a.callsign }), el("span", { textContent: text }));
+  });
+  $("inbound").replaceChildren(...(items.length ? items : [el("li", { className: "empty", textContent: "No inbound traffic." })]));
+  $("arrival-btn").disabled = holdingNow >= rw.holding_capacity;
+}
+
 function renderStandOptions() {
   const held = snap.reservations || {};
   for (const opt of $("spawn-stand").querySelectorAll("option[value]:not([value=''])")) {
-    const busy = opt.value in held;
-    opt.disabled = busy;
-    opt.textContent = busy ? `${opt.value} (occupied)` : opt.value;
+    const holder = held[opt.value];
+    opt.disabled = !!holder;
+    opt.textContent = holder ? `${opt.value} (${holder})` : opt.value;
   }
 }
 
@@ -417,7 +534,7 @@ function renderPanel() {
 
   const rw = snap.runway;
   $("runway-strip").classList.toggle("busy", !!rw.occupied_by);
-  $("rwy-status").textContent = rw.occupied_by ? `${rw.occupied_by} on runway` : "Runway free";
+  $("rwy-status").textContent = rw.occupied_by ? `${rw.occupied_by} ${rw.use || "on runway"}` : "Runway free";
 
   const qKey = rw.queue.join(",");
   if (qKey !== lastQueueKey) {
@@ -427,6 +544,7 @@ function renderPanel() {
       : [el("li", { className: "empty", textContent: "No one waiting." })]));
   }
 
+  renderInbound();
   renderTraffic();
   renderStandOptions();
 
@@ -454,7 +572,7 @@ let ws = null, retryMs = 1000;
 function setLink(up, text) {
   $("link").classList.toggle("up", up);
   $("link-text").textContent = text;
-  $("spawn-btn").disabled = !up;
+  for (const id of ["spawn-btn", "arrival-btn"]) $(id).disabled = !up;
 }
 
 function onAirport(msg) {
@@ -474,14 +592,15 @@ function onAirport(msg) {
 
 function onAck(msg) {
   if (!msg.ok) return showFeedback(msg.error, true);
-  if (msg.command === "spawn") {
-    showFeedback(`${msg.callsign} parked at ${msg.stand}. Press Start when it should leave.`, false);
-    $("spawn-callsign").value = "";
-  } else if (msg.command === "start_all") {
-    showFeedback(msg.started.length ? `Started ${msg.started.join(", ")}.` : "No parked aircraft.", false);
-  } else if (msg.command === "start") {
-    showFeedback(`${msg.callsign} released from the stand.`, false);
-  }
+  const text = {
+    spawn: () => `${msg.callsign} parked at ${msg.stand}.`,
+    arrival: () => msg.stand ? `${msg.callsign} inbound, stand ${msg.stand}.` : `${msg.callsign} inbound, holding until a stand frees up.`,
+    start: () => `${msg.callsign} asked to depart.`,
+    tow: () => `${msg.callsign} will be towed to ${msg.stand}.`,
+    start_all: () => (msg.started.length ? `Departing: ${msg.started.join(", ")}.` : "No parked aircraft."),
+  }[msg.command];
+  if (text) showFeedback(text(), false);
+  if (msg.command === "spawn") $("spawn-callsign").value = "";
 }
 
 function connect() {
@@ -509,15 +628,18 @@ $("spawn-btn").addEventListener("click", () => {
   send(cmd);
 });
 $("spawn-callsign").addEventListener("keydown", (e) => { if (e.key === "Enter") $("spawn-btn").click(); });
+$("arrival-btn").addEventListener("click", () => send({ type: "arrival" }));
 $("start-all-btn").addEventListener("click", () => send({ type: "start_all" }));
 $("traffic").addEventListener("click", (e) => {
-  const btn = e.target.closest("button.start");
-  if (btn) { btn.disabled = true; send({ type: "start", callsign: btn.dataset.callsign }); }
+  const btn = e.target.closest("button[data-action]");
+  if (!btn) return;
+  for (const b of btn.parentElement.querySelectorAll("button")) b.disabled = true;
+  send({ type: btn.dataset.action, callsign: btn.dataset.callsign });
 });
 
 $("legend").replaceChildren(
-  ...LEGEND.map(([c, text]) => el("li", {}, Object.assign(el("i"), { style: `background:${C[c]}` }), text)),
-  el("li", {}, el("i", { className: "ring" }), "Reserved node"),
+  ...LEGEND.map(([c, text]) => el("li", {}, el("i", { style: `background:${C[c]}` }), text)),
+  el("li", {}, el("i", { className: "ring" }), "Reserved"),
   el("li", {}, el("i", { className: "ring blocked" }), "Requested, busy"),
 );
 
