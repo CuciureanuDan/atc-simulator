@@ -52,8 +52,7 @@ FOLLOWING = {State.TAXIING, State.TAXI_IN, State.TOWING}   # keep distance to th
 
 
 class Clearance(str, Enum):
-    PUSH_AND_START = "PUSH_AND_START"   # gate: push back onto the taxiway
-    TAXI = "TAXI"                       # parking: taxi out under own power
+    PUSH_AND_START = "PUSH_AND_START"   # push back off the stand, then taxi
     TOW = "TOW"                         # move to another stand behind a tug
     CLEARED_TAKEOFF = "CLEARED_TAKEOFF"
     APPROACH = "APPROACH"               # leave the holding stack, fly the final approach
@@ -96,7 +95,7 @@ class Aircraft:
         self.perf = perf or Performance()
         self.state = state
         self.stand = stand                  # stand the aircraft is parked on (None when not on a stand)
-        self.stand_type = stand_type
+        self.stand_type = stand_type        # "gate" or "parking"; both nose-in, left by pushback
         self.dest_stand: str | None = None  # stand assigned to an arrival or a tow
         self.intent: str | None = None      # "depart" or "tow" while START_PENDING
         self.x, self.y = x, y
@@ -165,15 +164,12 @@ class Aircraft:
     # stand -> movement ------------------------------------------------------
 
     def _step_start_pending(self, dt, sim, _gap) -> None:
-        if self.clearance in (Clearance.PUSH_AND_START, Clearance.TAXI, Clearance.TOW):
+        if self.clearance in (Clearance.PUSH_AND_START, Clearance.TOW):
             self._set_path(sim.airport.path(self.clearance_route))
             if self.clearance is Clearance.PUSH_AND_START:
                 self._transition(sim, State.PUSHBACK)
-            elif self.clearance is Clearance.TAXI:
-                self._transition(sim, State.TAXIING)
             else:
-                from_gate = self.stand_type == "gate"
-                self.reverse_until = self.path.node_s[1] if from_gate else 0.0
+                self.reverse_until = self.path.node_s[1]   # nose-in stand: off it tail first
                 self._transition(sim, State.TOWING)
             self.stand, self.stand_type = None, None
 
@@ -277,14 +273,14 @@ class Aircraft:
     def _step_towing(self, dt, sim, gap) -> None:
         arrived = self._taxi(dt, sim, gap, self.perf.tow_speed, self.perf.tow_accel, self.perf.tow_decel)
         if self.s < self.reverse_until:
-            self.heading = (self.heading + 180.0) % 360.0   # leaving a gate tail first
+            self.heading = (self.heading + 180.0) % 360.0   # leaving the stand tail first
         if arrived:
             self._park(sim, f"Tow complete, parked at {self.dest_stand}")
 
     def _park(self, sim: "Simulation", msg: str) -> None:
         self.stand, self.dest_stand = self.dest_stand, None
         self.stand_type = sim.airport.stand_type(self.stand)
-        self.heading = sim.airport.parked_heading(self.stand)   # parking stands: turn on the stand
+        self.heading = sim.airport.parked_heading(self.stand)   # nose-in: same heading it arrived with
         self.speed, self.clearance, self.intent = 0.0, None, None
         sim.log(self.callsign, msg, kind="info")
         self._transition(sim, State.PARKED)

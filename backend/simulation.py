@@ -144,7 +144,9 @@ class Simulation:
             raise ValueError(f"unknown command {kind!r}")
         except ValueError as e:
             self.log("", f"Command rejected: {e}", kind="error")
-            return {"type": "ack", "ok": False, "command": kind, "error": str(e)}
+            cs = msg.get("callsign")
+            return {"type": "ack", "ok": False, "command": kind,
+                    "callsign": cs.upper() if isinstance(cs, str) else None, "error": str(e)}
 
     # --- physics -------------------------------------------------------------------
 

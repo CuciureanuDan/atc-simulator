@@ -444,18 +444,35 @@ function send(cmd) {
 }
 
 let lastQueueKey = null, lastEventId = 0;
-const rows = new Map();   // callsign -> { tr, phase, gs, alt, act, actKey }
+const rows = new Map();     // callsign -> { tr, phase, gs, alt, act, actKey }
+const pending = new Set();  // callsigns with a Depart/Tow command sent and not yet answered
 
 function actionButtons(a) {
-  const tug = a.stand_type === "gate" ? "parking" : "gate";
   return [
     el("button", { className: "start", type: "button", textContent: "Depart",
-                   title: a.stand_type === "gate" ? "Request pushback and departure" : "Request taxi-out and departure",
+                   title: "Request pushback and departure",
                    dataset: { action: "start", callsign: a.callsign } }),
     el("button", { className: "tow", type: "button", textContent: "Tow",
-                   title: `Tow to the nearest free ${tug} stand`,
                    dataset: { action: "tow", callsign: a.callsign } }),
   ];
+}
+
+function freeStands(kind) {
+  const held = snap.reservations || {};
+  return Object.entries(airport.nodes).filter(([id, n]) => n.type === kind && !(id in held)).map(([id]) => id);
+}
+
+// Buttons are rebuilt only when the row changes kind; their enabled state is refreshed every snapshot,
+// so a refused command or a stand freeing up elsewhere is reflected right away.
+function updateActions(r, a) {
+  const [depart, tow] = r.act.children;
+  if (!depart) return;
+  const busy = pending.has(a.callsign);
+  const kind = a.stand_type === "gate" ? "parking" : "gate";
+  const free = freeStands(kind).length > 0;
+  depart.disabled = busy;
+  tow.disabled = busy || !free;
+  tow.title = free ? `Tow to the nearest free ${kind} stand` : `No free ${kind} stand right now`;
 }
 
 function renderTraffic() {
@@ -482,13 +499,15 @@ function renderTraffic() {
     r.tr.style.color = colorOf(a);
 
     const key = a.state === "PARKED" ? `parked-${a.stand_type}` : "";
-    if (key !== r.actKey) {                              // rebuild buttons only when they change
+    if (key !== r.actKey) {
       r.actKey = key;
       r.act.replaceChildren(...(key ? actionButtons(a) : []));
     }
+    if (a.state !== "PARKED") pending.delete(a.callsign);
+    updateActions(r, a);
   }
   for (const [cs, r] of rows) {
-    if (!present.has(cs)) { r.tr.remove(); rows.delete(cs); }
+    if (!present.has(cs)) { r.tr.remove(); rows.delete(cs); pending.delete(cs); }
   }
   const empty = tbody.querySelector("tr.empty");
   if (!list.length && !empty) {
@@ -559,8 +578,8 @@ function renderPanel() {
   }
 }
 
-function showFeedback(text, isError) {
-  const fb = $("feedback");
+function showFeedback(text, isError, where = "feedback") {
+  const fb = $(where);
   fb.classList.toggle("error", isError);
   fb.textContent = text;
 }
@@ -578,7 +597,7 @@ function setLink(up, text) {
 function onAirport(msg) {
   airport = msg;
   $("airport-name").textContent = msg.name;
-  const groups = { gate: el("optgroup", { label: "Gates (pushback)" }), parking: el("optgroup", { label: "Parking (taxi out)" }) };
+  const groups = { gate: el("optgroup", { label: "Gates (terminal)" }), parking: el("optgroup", { label: "Parking (remote)" }) };
   for (const [id, n] of Object.entries(msg.nodes)) {
     if (groups[n.type]) groups[n.type].append(el("option", { value: id, textContent: id }));
   }
@@ -591,7 +610,10 @@ function onAirport(msg) {
 }
 
 function onAck(msg) {
-  if (!msg.ok) return showFeedback(msg.error, true);
+  const where = ["start", "tow", "start_all"].includes(msg.command) ? "ground-feedback" : "feedback";
+  if (msg.callsign) pending.delete(msg.callsign);
+  if (snap) renderTraffic();                       // re-enable the row's buttons without waiting for a tick
+  if (!msg.ok) return showFeedback(msg.callsign ? `${msg.callsign}: ${msg.error}` : msg.error, true, where);
   const text = {
     spawn: () => `${msg.callsign} parked at ${msg.stand}.`,
     arrival: () => msg.stand ? `${msg.callsign} inbound, stand ${msg.stand}.` : `${msg.callsign} inbound, holding until a stand frees up.`,
@@ -599,13 +621,13 @@ function onAck(msg) {
     tow: () => `${msg.callsign} will be towed to ${msg.stand}.`,
     start_all: () => (msg.started.length ? `Departing: ${msg.started.join(", ")}.` : "No parked aircraft."),
   }[msg.command];
-  if (text) showFeedback(text(), false);
+  if (text) showFeedback(text(), false, where);
   if (msg.command === "spawn") $("spawn-callsign").value = "";
 }
 
 function connect() {
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { retryMs = 1000; setLink(true, "Connected"); };
+  ws.onopen = () => { retryMs = 1000; pending.clear(); setLink(true, "Connected"); };
   ws.onclose = () => {
     setLink(false, "Reconnecting");
     setTimeout(connect, retryMs);
@@ -633,6 +655,7 @@ $("start-all-btn").addEventListener("click", () => send({ type: "start_all" }));
 $("traffic").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-action]");
   if (!btn) return;
+  pending.add(btn.dataset.callsign);
   for (const b of btn.parentElement.querySelectorAll("button")) b.disabled = true;
   send({ type: btn.dataset.action, callsign: btn.dataset.callsign });
 });

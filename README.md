@@ -1,6 +1,6 @@
 # ATC simulation
 
-Simulator de aeroport: sosiri cu holding, apropiere, go-around și aterizare; plecări cu pushback sau taxi-out; tractare între porți și parcare; rezervarea căilor de rulare; pista folosită pe rând de sosiri și plecări. Afișaj tip radar de sol în browser.
+Simulator de aeroport: sosiri cu holding, apropiere, go-around și aterizare; plecări cu pushback de pe orice stand; tractare între porți și parcare; rezervarea căilor de rulare; pista folosită pe rând de sosiri și plecări. Afișaj tip radar de sol în browser.
 
 ## Rulare
 
@@ -40,8 +40,7 @@ tests/                acceptanța etapelor 2–3, inclusiv trafic aleator fără
 ## FSM
 
 ```
-Plecare:   PARKED → START_PENDING → PUSHBACK (poartă) → TAXIING → HOLDING_SHORT → LINE_UP → TAKEOFF_ROLL → AIRBORNE → EXITED
-                                  → TAXIING (parcare)
+Plecare:   PARKED → START_PENDING → PUSHBACK → TAXIING → HOLDING_SHORT → LINE_UP → TAKEOFF_ROLL → AIRBORNE → EXITED
 Sosire:    HOLDING → APPROACH → LANDING_ROLL → TAXI_IN → PARKED
                          └─→ GO_AROUND → HOLDING (primul la rând, își păstrează standul)
 Tractare:  PARKED → START_PENDING → TOWING → PARKED (alt stand)
@@ -49,6 +48,7 @@ Tractare:  PARKED → START_PENDING → TOWING → PARKED (alt stand)
 
 ## Reguli
 
+- Toate standurile (porți și parcare) sunt nose-in: avionul intră cu fața și iese cu coada, prin pushback sau tractare. Nu se întoarce niciodată pe stand.
 - Standul se alocă înainte de apropiere (întâi porți, apoi parcare). Fără stand liber: holding, max 3. Holding plin: sosirea e refuzată.
 - Distanță minimă de 6 km între avioanele pe finală.
 - Aterizare: aprobată la 5 km dacă pista e liberă și ieșirea `TW_E` poate fi rezervată; altfel go-around la 1,5 km.

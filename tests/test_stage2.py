@@ -1,5 +1,5 @@
-"""Stage 2: aircraft wait on stands until released; pushback from gates,
-taxi-out from parking; node reservations keep taxiing traffic apart."""
+"""Stage 2: aircraft wait on stands until released; every stand is left by
+pushback; node reservations keep taxiing traffic apart."""
 import math
 
 from backend.aircraft import State
@@ -7,14 +7,14 @@ from conftest import check_invariants, run
 
 GATE_FLOW = [State.PARKED, State.START_PENDING, State.PUSHBACK, State.TAXIING, State.HOLDING_SHORT,
              State.LINE_UP, State.TAKEOFF_ROLL, State.AIRBORNE]
-PARKING_FLOW = [State.PARKED, State.START_PENDING, State.TAXIING, State.HOLDING_SHORT,
-                State.LINE_UP, State.TAKEOFF_ROLL, State.AIRBORNE]
+PARKING_FLOW = GATE_FLOW
 
 
 def record_states(sim, callsign):
     seen = []
 
     def check(s):
+        check_invariants(s)
         ac = s.aircraft.get(callsign)
         if ac and (not seen or seen[-1] != ac.state):
             seen.append(ac.state)
@@ -47,11 +47,14 @@ def test_gate_departure_pushes_back(sim):
     assert seen == GATE_FLOW
 
 
-def test_parking_departure_taxis_out(sim):
+def test_parking_departure_pushes_back(sim):
     ac = sim.spawn(stand="P2")
     seen, check = record_states(sim, ac.callsign)
     run(sim, 1, check)
     sim.start(ac.callsign)
+    parked_heading = ac.heading
+    run(sim, 900, check, until=lambda s: ac.state is State.TAXIING)
+    assert ac.heading != parked_heading            # pushed out tail first, then turned onto the lane
     run(sim, 900, check)
     assert seen == PARKING_FLOW
 

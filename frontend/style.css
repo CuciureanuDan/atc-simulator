@@ -179,6 +179,8 @@ button:disabled { opacity: .5; cursor: default; }
 
 .feedback { min-height: 1.4em; margin: 8px 0 0; font-size: 14px; color: var(--muted); }
 .feedback.error { color: var(--stop-bar); }
+.feedback.ground { margin: 0 0 6px; min-height: 0; }
+.feedback.ground:empty { display: none; }
 
 .traffic { width: 100%; border-collapse: collapse; font: 500 16px/1.3 var(--font-data); }
 .traffic th { text-align: left; font: 500 13px/1.3 var(--font-ui); color: var(--muted); padding: 0 0 4px; }

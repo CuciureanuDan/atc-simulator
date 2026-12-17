@@ -50,6 +50,16 @@ def check_invariants(sim: Simulation) -> None:
         if a.state is State.LANDING_ROLL and not a.runway_vacated:
             assert sim.tower.runway_owner == a.callsign, f"t={sim.t:.1f}: {a.callsign} landed without the runway"
 
+    # On the ground an aircraft only ever turns at a taxiway corner (90 degrees here);
+    # a bigger jump between two ticks means it spun around in place.
+    last = sim.__dict__.setdefault("_test_headings", {})
+    now = {a.callsign: a.heading for a in sim.aircraft.values() if a.state in ON_GROUND}
+    for cs, h in now.items():
+        if cs in last:
+            turn = abs((h - last[cs] + 180) % 360 - 180)
+            assert turn <= 90.5, f"t={sim.t:.1f}: {cs} turned {turn:.0f} deg in one tick ({sim.aircraft[cs].state.value})"
+    sim._test_headings = now
+
     finals = sorted(a.dist for a in sim.aircraft.values() if a.state is State.APPROACH)
     for d1, d2 in zip(finals, finals[1:]):
         assert d2 - d1 >= 5000, f"t={sim.t:.1f}: aircraft on final only {d2 - d1:.0f} m apart"

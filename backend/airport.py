@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path as FsPath
 
-STAND_TYPES = ("gate", "parking")   # gate = contact stand with pushback, parking = remote self-manoeuvring stand
+STAND_TYPES = ("gate", "parking")   # gate = at the terminal, parking = remote stand; both nose-in, left by pushback
 GROUND_EDGE_KINDS = ("taxiway", "apron")
 CONTRAFLOW_PENALTY = 4.0            # tows may run against a one-way taxiway, but prefer not to
 
@@ -144,12 +144,11 @@ class Airport:
         return self.adjacency[stand][0][0]
 
     def parked_heading(self, stand: str) -> float:
-        """Gates: nose to the terminal (pushback needed). Parking: nose to the exit
-        (self-manoeuvring stand, the aircraft turns on the stand)."""
+        """Every stand is nose-in: the aircraft faces away from its exit node, the
+        way it arrived, and leaves tail first (pushback or tow). An aircraft never
+        turns around on a stand."""
         s, e = self.nodes[stand], self.nodes[self.exit_node(stand)]
-        if self.stand_type(stand) == "gate":
-            return heading_deg(s.x - e.x, s.y - e.y)
-        return heading_deg(e.x - s.x, e.y - s.y)
+        return heading_deg(s.x - e.x, s.y - e.y)
 
     # --- routing & reservations --------------------------------------------------
 

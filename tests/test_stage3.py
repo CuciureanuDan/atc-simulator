@@ -40,7 +40,7 @@ def test_arrival_uses_parking_when_gates_are_full(sim):
     run(sim, 900, check_invariants, until=lambda s: ac.state is State.PARKED)
     assert ac.state is State.PARKED and ac.stand_type == "parking"
     exit_node = sim.airport.nodes[sim.airport.exit_node(ac.stand)]
-    assert exit_node.y > ac.y and ac.heading == 0.0          # turned on the stand, facing the exit
+    assert exit_node.y > ac.y and ac.heading == 180.0        # nose-in, tail to the lane; no turn on the stand
 
 
 def test_full_airport_holds_arrival_until_a_stand_frees(sim):
@@ -62,6 +62,19 @@ def test_holding_capacity_refuses_extra_arrivals(sim):
         assert sim.handle_command({"type": "arrival"})["ok"]
     result = sim.handle_command({"type": "arrival"})
     assert not result["ok"] and "holding full" in result["error"]
+
+
+def test_tow_without_free_stand_is_refused_and_aircraft_stays_usable(sim):
+    for g in ("G1", "G2", "G3"):
+        sim.spawn(stand=g)
+    ac = sim.spawn(stand="P1")
+    result = sim.handle_command({"type": "tow", "callsign": ac.callsign.lower()})
+    assert not result["ok"] and result["callsign"] == ac.callsign and "no free gate" in result["error"]
+    assert ac.state is State.PARKED and ac.dest_stand is None and not sim.tower.start_queue
+    assert sim.handle_command({"type": "tow", "callsign": ac.callsign, "to": "parking"})["ok"]   # other type still works
+    run(sim, 900, check_invariants, until=lambda s: ac.state is State.PARKED and ac.stand != "P1")
+    assert ac.stand_type == "parking" and ac.stand != "P1"
+    assert sim.handle_command({"type": "start", "callsign": ac.callsign})["ok"]
 
 
 def test_go_around_when_runway_is_blocked(sim):

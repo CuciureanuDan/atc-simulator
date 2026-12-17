@@ -57,8 +57,7 @@ class Tower:
     # --- requests from the operator / aircraft -----------------------------------
 
     def request_start(self, ac: Aircraft) -> None:
-        what = "pushback" if ac.stand_type == "gate" else "taxi"
-        self.log(ac.callsign, f"At {ac.stand}, ready for {what}", kind="pilot")
+        self.log(ac.callsign, f"At {ac.stand}, ready for pushback", kind="pilot")
         self.start_queue.append(ac.callsign)
 
     def request_tow(self, ac: Aircraft, kind: str) -> str:
@@ -144,10 +143,8 @@ class Tower:
                 continue
             if ac.intent == "tow":
                 route = self.airport.route(ac.stand, ac.dest_stand, True)
-            elif ac.stand_type == "gate":
-                route = (ac.stand, self.airport.exit_node(ac.stand))      # pushback only
             else:
-                route = self.airport.route(ac.stand, self.hp)
+                route = (ac.stand, self.airport.exit_node(ac.stand))      # pushback only
             first_stretch = self.airport.block_from(route, 0)
             movers = [a for a in aircraft.values() if a.state in ON_GROUND and a.state not in AT_STAND]
             if not self.ground.try_acquire_stretch(first_stretch, cs, self.airport, movers):
@@ -161,12 +158,9 @@ class Tower:
             if ac.intent == "tow":
                 ac.receive(Clearance.TOW, route)
                 self.log(cs, f"Tow approved to {ac.dest_stand} via {' '.join(route[1:-1])}")
-            elif ac.stand_type == "gate":
+            else:
                 ac.receive(Clearance.PUSH_AND_START, route)
                 self.log(cs, f"Push and start approved, face {self._push_direction(ac.stand)}")
-            else:
-                ac.receive(Clearance.TAXI, route)
-                self.log(cs, f"Taxi to {self.hp} via {' '.join(route[1:-1])}, hold short runway {self.rwy}")
 
     def _process_runway(self, aircraft: dict[str, Aircraft]) -> None:
         # 1. Landing clearance: arrivals have priority.
